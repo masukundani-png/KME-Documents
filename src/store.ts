@@ -1,8 +1,14 @@
 import { useSyncExternalStore } from 'react';
-import { getUser, publish, type DocumentsShare } from './lib/kmeSuite';
+import { publish, type DocumentsShare } from './lib/kmeSuite';
+import { setLiveIds } from './ids';
+import { liveMode, supabase } from './lib/supabase';
+import { fetchAll, persist as persistRemote, signedUrl, type Client } from './remote';
+import { getUser } from './session';
 import { latest, type Result } from './documents';
 import { emptyDb, sampleDb } from './seed';
 import type { Actor, Db } from './types';
+
+setLiveIds(liveMode);
 
 const KEY = 'kme-documents:v1';
 const listeners = new Set<() => void>();
@@ -30,6 +36,12 @@ function persist(db: Db): boolean {
 }
 
 function commit(db: Db): string | null {
+  if (liveMode) {
+    cache = db;
+    listeners.forEach((l) => l());
+    shareWithSuite(db);
+    return null;
+  }
   if (!persist(db)) return 'Browser storage is full, so this was not saved. Remove a document or use a smaller file.';
   cache = db;
   listeners.forEach((l) => l());
@@ -62,6 +74,71 @@ const subscribe = (l: () => void) => {
   };
 };
 
+// ---- Live mode (Supabase) ----
+let syncError: string | null = null;
+let queue: Promise<void> = Promise.resolve();
+let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+const client = supabase as unknown as Client | null;
+
+async function refresh(): Promise<void> {
+  if (!client) return;
+  try {
+    const r = await fetchAll(client);
+    cache = r.db;
+    listeners.forEach((l) => l());
+    shareWithSuite(r.db);
+  } catch (e) {
+    syncError = e instanceof Error ? e.message : 'Could not load data';
+    listeners.forEach((l) => l());
+  }
+}
+
+/** Start loading from the server once someone is signed in, and keep the data fresh while the app is open. */
+export function startLive(): () => void {
+  if (!supabase || !client) return () => {};
+  void refresh();
+  const soon = () => {
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => void refresh(), 400);
+  };
+  const channel = supabase.channel('documents-changes');
+  for (const table of ['documents', 'document_versions', 'document_events']) channel.on('postgres_changes', { event: '*', schema: 'public', table }, soon);
+  channel.subscribe();
+  return () => void supabase?.removeChannel(channel);
+}
+
+function saveRemote(prev: Db, next: Db): void {
+  if (!client) return;
+  syncError = null;
+  queue = queue.then(async () => {
+    try {
+      await persistRemote(client, prev, next);
+    } catch (e) {
+      syncError = e instanceof Error ? e.message : 'Could not save';
+    }
+    await refresh(); // success: pick up server-set fields; failure: roll back to what the server holds
+  });
+}
+
+export const useSyncError = (): string | null => useSyncExternalStore(subscribe, () => syncError);
+
+/** Opens a stored file through a short-lived link. Returns an error message or null. */
+export async function downloadFile(path: string, name: string): Promise<string | null> {
+  if (!client) return 'File storage is not connected.';
+  try {
+    const url = await signedUrl(client, path);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.click();
+    return null;
+  } catch (e) {
+    return e instanceof Error ? e.message : 'Could not download the file.';
+  }
+}
+
 export const useDb = (): Db => useSyncExternalStore(subscribe, load);
 
 /** Role comes from the signed-in KME account. */
@@ -74,8 +151,11 @@ export function actor(): Actor {
 export function run(fn: (db: Db, by: Actor) => Result): string | null {
   const r = fn(load(), actor());
   if (!r.ok) return r.error;
-  return commit(r.db);
+  const prev = load();
+  const err = commit(r.db);
+  if (!err && liveMode) saveRemote(prev, r.db);
+  return err;
 }
 
-export const loadSample = () => commit(sampleDb());
-export const clearAll = () => commit(emptyDb());
+export const loadSample = () => (liveMode ? null : commit(sampleDb()));
+export const clearAll = () => (liveMode ? null : commit(emptyDb()));

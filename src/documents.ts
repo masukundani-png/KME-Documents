@@ -1,4 +1,5 @@
-import { CATEGORIES, MAX_FILE_BYTES, type Actor, type Category, type Db, type Doc, type Status, type Version } from './types';
+import { isLive, makeId } from './ids';
+import { CATEGORIES, MAX_FILE_BYTES, MAX_LIVE_FILE_BYTES, type Actor, type Category, type Db, type Doc, type Status, type Version } from './types';
 
 /** Pure document rules. Every function returns a new Db or an error message; nothing here touches storage. */
 export type Result = { ok: true; db: Db } | { ok: false; error: string };
@@ -23,10 +24,11 @@ export interface Content {
   dataUrl?: string;
   size: number;
 }
+export const maxFileBytes = () => (isLive() ? MAX_LIVE_FILE_BYTES : MAX_FILE_BYTES);
 function checkContent(c: Content): string | null {
   if (c.dataUrl) {
     if (!c.fileName) return 'The file has no name.';
-    if (c.size > MAX_FILE_BYTES) return `That file is ${Math.round(c.size / 1000)} KB. The demo accepts up to ${MAX_FILE_BYTES / 1000} KB because files are kept in your browser.`;
+    if (c.size > maxFileBytes()) return isLive() ? `That file is ${Math.round(c.size / 1000)} KB. The limit is ${maxFileBytes() / 1000} KB.` : `That file is ${Math.round(c.size / 1000)} KB. The demo accepts up to ${MAX_FILE_BYTES / 1000} KB because files are kept in your browser.`;
     return null;
   }
   if (!c.text?.trim()) return 'Choose a file or write some text.';
@@ -55,7 +57,7 @@ export function createDoc(db: Db, i: DocInput, c: Content, by: string, now = new
   const seq = db.seq + 1;
   const v: Version = { number: 1, by, at: iso(now), note: c.note.trim() || 'First version', text: c.text?.trim(), fileName: c.fileName, dataUrl: c.dataUrl, size: c.size };
   const d: Doc = {
-    id: `DOC-${seq}`, title: i.title.trim(), category: i.category, owner: by, tags: cleanTags(i.tags), status: 'Draft', confidential: i.confidential,
+    id: makeId('DOC', seq), title: i.title.trim(), category: i.category, owner: by, tags: cleanTags(i.tags), status: 'Draft', confidential: i.confidential,
     reviewBy: i.reviewBy || undefined, linkedTo: i.linkedTo?.trim() || undefined, versions: [v], audit: [{ at: iso(now), by, action: 'Created' }], createdAt: iso(now), updatedAt: iso(now),
   };
   return { ok: true, db: { ...db, seq, docs: [d, ...db.docs] } };

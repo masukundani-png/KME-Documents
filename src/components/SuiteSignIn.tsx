@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from 'react'
 import { ArrowRight, Hexagon } from 'lucide-react'
-import { DEMO_ACCOUNTS, SUITE_APPS, signIn, signInDemo, type SuiteUser } from '../lib/kmeSuite'
+import { DEMO_ACCOUNTS, SUITE_APPS } from '../lib/kmeSuite'
+import { liveMode } from '../lib/supabase'
+import { signInAsDemo, signInWith } from '../session'
 
 /** What each app says on its sign-in screen. Keep in step with the other KME repos. */
 const COPY: Record<string, { eyebrow: string; headline: string; blurb: string }> = {
@@ -26,17 +28,20 @@ function Reticles() {
 }
 
 /** Shared KME sign-in screen. One sign-in works in every KME app. Styled like the KME Projects landing page. */
-export function SuiteSignIn({ appName, onSignedIn }: { appName: string; onSignedIn: (u: SuiteUser) => void }) {
+export function SuiteSignIn({ appName, onSignedIn }: { appName: string; onSignedIn?: () => void }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const copy = COPY[appName] ?? { eyebrow: 'KME business suite', headline: `Sign in to KME ${appName}.`, blurb: 'One sign-in covers every KME app.' }
 
-  const submit = (e: FormEvent) => {
+  const [busy, setBusy] = useState(false)
+  const submit = async (e: FormEvent) => {
     e.preventDefault()
-    const u = signIn(email, password)
-    if (u) onSignedIn(u)
-    else setError('That email and password do not match a demo account.')
+    setBusy(true)
+    const msg = await signInWith(email, password)
+    setBusy(false)
+    if (msg) setError(msg)
+    else onSignedIn?.()
   }
 
   const field =
@@ -69,23 +74,25 @@ export function SuiteSignIn({ appName, onSignedIn }: { appName: string; onSigned
             <label htmlFor="suite-password" className={label}>Password</label>
             <input id="suite-password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className={`${field} mb-4`} />
             {error && <p role="alert" className="mb-3 text-sm text-rose-300">{error}</p>}
-            <button type="submit" className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2.5 rounded-md bg-sky-500 text-sm font-semibold text-slate-950 transition-colors hover:bg-sky-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400">
+            <button type="submit" disabled={busy} className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2.5 rounded-md bg-sky-500 text-sm font-semibold text-slate-950 transition-colors hover:bg-sky-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400">
               Sign in <ArrowRight className="h-4 w-4" aria-hidden />
             </button>
-            <button type="button" onClick={() => onSignedIn(signInDemo())} className="mt-4 cursor-pointer text-sm text-sky-400 underline underline-offset-4 hover:text-sky-300">
-              Try the demo (no sign-in required)
-            </button>
+            {!liveMode && (
+              <button type="button" onClick={() => { signInAsDemo(); onSignedIn?.() }} className="mt-4 cursor-pointer text-sm text-sky-400 underline underline-offset-4 hover:text-sky-300">
+                Try the demo (no sign-in required)
+              </button>
+            )}
           </form>
 
-          <p className="mt-8 font-mono text-[11px] uppercase tracking-[0.18em] text-slate-500">Demo accounts</p>
-          <div className="mt-2 space-y-1 text-xs text-slate-400">
+          {!liveMode && <p className="mt-8 font-mono text-[11px] uppercase tracking-[0.18em] text-slate-500">Demo accounts</p>}
+          {!liveMode && <div className="mt-2 space-y-1 text-xs text-slate-400">
             {DEMO_ACCOUNTS.map((a) => (
               <p key={a.email}>
                 <button type="button" onClick={() => { setEmail(a.email); setPassword(a.password); setError(null) }} className="cursor-pointer text-sky-300 hover:underline">{a.email}</button>
                 {' '}/ {a.password} · {a.role}
               </p>
             ))}
-          </div>
+          </div>}
         </section>
 
         <aside className="relative rounded-lg border border-slate-800 bg-[#0A0E17]/95 p-6 backdrop-blur-md lg:col-span-5">
@@ -100,7 +107,7 @@ export function SuiteSignIn({ appName, onSignedIn }: { appName: string; onSigned
               </a>
             ))}
           </div>
-          <p className="mt-4 font-mono text-[11px] text-sky-400">Shared sign-in · fictional demo data kept in this browser</p>
+          <p className="mt-4 font-mono text-[11px] text-sky-400">{liveMode ? 'Signed-in accounts · data kept on the server' : 'Shared sign-in · fictional demo data kept in this browser'}</p>
         </aside>
       </main>
     </div>

@@ -3,6 +3,8 @@ export const CATEGORIES = ['Contract', 'Policy', 'Invoice', 'HR', 'Report', 'Oth
 export type Category = (typeof CATEGORIES)[number];
 /** Largest file accepted. Demo files live in browser storage, which is small. */
 export const MAX_FILE_BYTES = 500_000;
+/** With a Supabase project, files go to server storage instead, which allows larger files. */
+export const MAX_LIVE_FILE_BYTES = 10_000_000;
 
 export interface Version {
   number: number;
@@ -14,6 +16,8 @@ export interface Version {
   /** File name, with the file itself as a data URL. */
   fileName?: string;
   dataUrl?: string;
+  /** Where the file sits in server storage (live mode). */
+  storagePath?: string;
   size: number;
 }
 

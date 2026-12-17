@@ -1,8 +1,9 @@
 import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { Download, FilePlus, Lock } from 'lucide-react';
-import { addVersion, canSee, changeStatus, createDoc, deleteDoc, isDueForReview, latest, matches, nextStatuses, totals, updateMeta, visible, type Content } from '../documents';
-import { actor, clearAll, loadSample, run } from '../store';
-import { CATEGORIES, MAX_FILE_BYTES, type Category, type Db, type Doc, type Status, type View } from '../types';
+import { addVersion, canSee, changeStatus, createDoc, deleteDoc, isDueForReview, latest, matches, maxFileBytes, nextStatuses, totals, updateMeta, visible, type Content } from '../documents';
+import { actor, clearAll, downloadFile, loadSample, run } from '../store';
+import { liveMode } from '../lib/supabase';
+import { CATEGORIES, type Category, type Db, type Doc, type Status, type View } from '../types';
 import { EmptyState, ErrorLine, Field, Modal, Pill, ghostBtn, inputCls, primaryBtn, when, type Tone } from './ui';
 
 const tone: Record<Status, Tone> = { Draft: 'warn', 'In review': 'info', Approved: 'good', Archived: 'muted' };
@@ -27,7 +28,7 @@ export function Overview({ db, onGo }: { db: Db; onGo: (v: View) => void }) {
     return (
       <EmptyState title="No documents yet" body="Add your first document, or load sample data to look around.">
         <button type="button" className={primaryBtn} onClick={() => onGo('library')}>Open the library</button>
-        <button type="button" className={ghostBtn} onClick={loadSample}>Load sample data</button>
+        {!liveMode && <button type="button" className={ghostBtn} onClick={loadSample}>Load sample data</button>}
       </EmptyState>
     );
   const due = visible(db, me).filter((d) => isDueForReview(d));
@@ -44,7 +45,7 @@ export function Overview({ db, onGo }: { db: Db; onGo: (v: View) => void }) {
         {due.length === 0 && <p className="text-sm text-slate-500">Nothing is overdue.</p>}
         {due.map((d) => <div key={d.id} className="flex justify-between border-t border-slate-800 py-2 text-sm first:border-t-0"><span className="text-slate-200">{d.title}</span><span className="text-rose-300">review was due {d.reviewBy}</span></div>)}
       </section>
-      <p className="text-xs text-slate-500">{me.role === 'Owner' ? `${t.confidential} confidential document(s) are visible to you only. ` : 'Confidential documents are visible to the Owner only. '}Files stay in your browser in this demo. Titles, status and review dates (never contents or confidential documents) are shared with other KME apps. <button type="button" onClick={clearAll} className="underline hover:text-slate-300 cursor-pointer">Clear all data</button></p>
+      <p className="text-xs text-slate-500">{me.role === 'Owner' ? `${t.confidential} confidential document(s) are visible to you only. ` : 'Confidential documents are visible to the Owner only. '}{liveMode ? 'Files are kept in private server storage. ' : 'Files stay in your browser in this demo. '}Titles, status and review dates (never contents or confidential documents) are shared with other KME apps. {!liveMode && <button type="button" onClick={clearAll} className="underline hover:text-slate-300 cursor-pointer">Clear all data</button>}</p>
     </div>
   );
 }
@@ -64,8 +65,8 @@ function ContentPicker({ onChange, setErr }: { onChange: (c: Omit<Content, 'note
   const [name, setName] = useState('');
   const pick = async (f?: File) => {
     if (!f) return;
-    if (f.size > MAX_FILE_BYTES) {
-      setErr(`That file is ${kb(f.size)}. The demo accepts up to ${MAX_FILE_BYTES / 1000} KB because files are kept in your browser.`);
+    if (f.size > maxFileBytes()) {
+      setErr(`That file is ${kb(f.size)}. ${liveMode ? 'The limit is' : 'The demo accepts up to'} ${maxFileBytes() / 1000} KB${liveMode ? '.' : ' because files are kept in your browser.'}`);
       if (ref.current) ref.current.value = '';
       onChange(null);
       setName('');
@@ -77,7 +78,7 @@ function ContentPicker({ onChange, setErr }: { onChange: (c: Omit<Content, 'note
   };
   return (
     <div className="space-y-2">
-      <Field label={`File (up to ${MAX_FILE_BYTES / 1000} KB)`}>{(id) => <input id={id} ref={ref} type="file" className="block w-full text-xs text-slate-300 file:mr-3 file:rounded-md file:border file:border-slate-700 file:bg-transparent file:px-3 file:py-1.5 file:text-slate-200" onChange={(e) => void pick(e.target.files?.[0])} />}</Field>
+      <Field label={`File (up to ${maxFileBytes() / 1000} KB)`}>{(id) => <input id={id} ref={ref} type="file" className="block w-full text-xs text-slate-300 file:mr-3 file:rounded-md file:border file:border-slate-700 file:bg-transparent file:px-3 file:py-1.5 file:text-slate-200" onChange={(e) => void pick(e.target.files?.[0])} />}</Field>
       {name && <p className="text-xs text-slate-400">Selected: {name}</p>}
     </div>
   );
@@ -143,6 +144,7 @@ function DocModal({ id, db, onClose }: { id: string; db: Db; onClose: () => void
         <div className="rounded-lg border border-slate-700 p-3">
           <p className="mb-1 text-xs text-slate-400">Version {v.number} by {v.by}, {when(v.at)}: {v.note}</p>
           {v.text && <p className="whitespace-pre-wrap text-slate-200">{v.text}</p>}
+          {v.storagePath && <button type="button" className={ghostBtn} onClick={() => void downloadFile(v.storagePath as string, v.fileName ?? 'file').then((m) => m && setErr(m))}><Download className="h-3.5 w-3.5" />Download {v.fileName} ({kb(v.size)})</button>}
           {v.dataUrl && <a href={v.dataUrl} download={v.fileName} className={`${ghostBtn} no-underline`}><Download className="h-3.5 w-3.5" />Download {v.fileName} ({kb(v.size)})</a>}
         </div>
         <div className="flex flex-wrap gap-2">
